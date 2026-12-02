@@ -9,6 +9,8 @@ function usage() {
 
 Usage:
   node src/post.js boards [--json]
+  node src/post.js new-threads [forum] [--limit <n>] [--page <n>] [--include-sticky] [--json]
+  node src/post.js react <post> [reaction]
   node src/post.js reply <thread> [--file <message.txt>] "<message>" [--quote <postId>] [--html] [--watch|--no-watch]
   node src/post.js thread <forum> "<title>" [--file <message.txt>] "<message>" [--prefix <id>] [--tags "a, b"] [--type discussion|question] [--html]
   node src/post.js dm <recipient> "<title>" [--file <message.txt>] "<message>" [--html] [--open-invite] [--lock]
@@ -40,7 +42,11 @@ Options:
   --open-invite      Allow recipients to invite others (direct messages).
   --lock             Lock the direct message conversation.
   --dm               Treat the edit target as a direct-message message (not a thread post).
-  --delay <ms>       Delay between bulk actions (default 5000).`);
+  --delay <ms>       Delay between bulk actions (default 5000).
+
+new-threads without a forum lists the newest threads from the whole site;
+pass a board id, URL, or name to list that board's newest threads.
+react reaction may be like, love/heart, haha, wow, sad, angry, or a reaction id (1-6).`);
 }
 
 function parseArgs(argv) {
@@ -60,6 +66,7 @@ function parseArgs(argv) {
     else if (arg === '--open-invite') flags.openInvite = true;
     else if (arg === '--lock') flags.lock = true;
     else if (arg === '--dm') flags.dm = true;
+    else if (arg === '--include-sticky') flags.includeSticky = true;
     else {
       const eq = arg.indexOf('=');
       if (eq > 0) {
@@ -200,6 +207,40 @@ async function main() {
           console.log(JSON.stringify(forums, null, 2));
         } else {
           for (const forum of forums) console.log(`${forum.id}\t${forum.title}`);
+        }
+        break;
+      }
+      case 'new-threads': {
+        const options = {};
+        if (rest[0]) options.forum = rest[0];
+        if (flags.limit !== undefined) options.limit = Number(flags.limit);
+        if (flags.page !== undefined) options.page = Number(flags.page);
+        if (flags.includeSticky) options.includeSticky = true;
+
+        const threads = await client.getNewThreads(options);
+        if (flags.json) {
+          console.log(JSON.stringify(threads, null, 2));
+        } else {
+          for (const thread of threads) {
+            const forum = thread.forum && thread.forum.title ? ` [${thread.forum.title}]` : '';
+            console.log(
+              `${thread.id}\t${thread.createdAt}\t${thread.title} — ${thread.author}${forum}`
+            );
+          }
+        }
+        break;
+      }
+      case 'react': {
+        if (!rest[0])
+          throw new Error('Usage: react <post> [like|love|heart|haha|wow|sad|angry|<id>]');
+        const result = await client.sendReaction(rest[0], rest[1] || 'like');
+        if (!result.ok) {
+          failures += 1;
+          console.error(`FAILED react: ${result.error}`);
+        } else {
+          console.log(
+            `OK react: ${result.removed ? 'removed' : 'added'} reaction ${result.reactionId} on post ${result.postId}`
+          );
         }
         break;
       }

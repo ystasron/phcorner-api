@@ -15,7 +15,7 @@ See the [README](./README.md) for install, configuration, and CLI usage.
 - [Client functions](#client-functions): `login`, `createClient`, `client`, `PhCornerClient`
 - [Session functions](#session-functions): `isLoggedIn`, `logout`, `clearSession`, `saveSession`, `getCookies`, `disconnect`, `close`, `quit`
 - [Account functions](#account-functions): `getProfile`, `updateAccountDetails`, `setBio`, `setLocation`, `setOccupation`, `setHowDidYouFindUs`, `setGender`, `setDateOfBirth`, `setAvatar`, `deleteAvatar`, `updatePreferences`, `setStyle`, `setTimezone`, `updatePrivacy`
-- [Board and posting functions](#board-and-posting-functions): `getForums`, `resolveForum`, `createThread`, `postThread`, `replyToThread`, `reply`, `editPost`
+- [Board and posting functions](#board-and-posting-functions): `getForums`, `resolveForum`, `getNewThreads`, `getLatestThreads`, `createThread`, `postThread`, `replyToThread`, `reply`, `editPost`, `sendReaction`, `react`
 - [Direct message functions](#direct-message-functions): `resolveMember`, `sendMessage`, `sendDM`, `startConversation`, `editMessage`, `editDM`
 - [Raw request functions](#raw-request-functions): `get`, `request`
 
@@ -690,6 +690,48 @@ const phc = require('./index');
 })();
 ```
 
+### `getNewThreads(options?)`
+
+Returns the newest threads. With no options it reads the site-wide new-topics list;
+pass `forum` (board id, URL, or name) to list that board's newest threads instead.
+
+Options:
+
+- `forum` — board id, URL, or name (omit for the whole site)
+- `page` — page number (default `1`)
+- `limit` — keep only the first N threads
+- `includeSticky` — keep pinned threads (skipped by default)
+
+Each thread is `{ id, title, url, author, authorId, authorUrl, createdAt,
+createdTimestamp, replies, views, lastPostAt, lastPostTimestamp, lastPostId,
+lastPoster, forum, isSticky }`. `forum` is `{ id, title, url }`.
+
+```js
+const phc = require('./index');
+
+(async () => {
+  try {
+    const newest = await phc.getNewThreads({ limit: 5 });
+    for (const thread of newest) console.log(thread.id, thread.title);
+
+    const chitchat = await phc.getNewThreads({ forum: 'Chitchat', limit: 5 });
+    console.log(chitchat.map((thread) => thread.title));
+  } catch (err) {
+    console.error('Unexpected error:', err.message);
+  } finally {
+    await phc.disconnect();
+  }
+})();
+```
+
+### `getLatestThreads(options?)`
+
+Alias of `getNewThreads()`.
+
+```js
+const threads = await phc.getLatestThreads({ forum: 509, limit: 10 });
+```
+
 ### `createThread(forum, title, message, options?)`
 
 Starts a new thread. `forum` is a board id, URL, or name. Options:
@@ -859,6 +901,43 @@ const phc = require('./index');
   }
 })();
 ```
+
+### `sendReaction(post, reaction?)`
+
+Reacts to a post. `post` can be a post id, a `/posts/<id>/` URL, or a thread URL
+ending in `#post-<id>`. `reaction` is `like` (default), `love` (alias `heart`),
+`haha`, `wow`, `sad`, `angry`, or a numeric reaction id (`1`–`6`). Sending the same reaction
+again removes it.
+
+Returns `{ ok, postId, reactionId, action, removed, error, url }`, where `action`
+is `"insert"` or `"delete"` when the site reports it.
+
+```js
+const phc = require('./index');
+
+(async () => {
+  try {
+    const result = await phc.sendReaction(
+      'https://phcorner.org/threads/some-slug.123/#post-32194106',
+      'love'
+    );
+
+    if (result.ok) {
+      console.log(result.removed ? 'Reaction removed.' : 'Reaction added!');
+    } else {
+      console.error('Failed to react:', result.error);
+    }
+  } catch (err) {
+    console.error('Unexpected error:', err.message);
+  } finally {
+    await phc.disconnect();
+  }
+})();
+```
+
+### `react(post, reaction?)`
+
+Alias of `sendReaction()`. `await phc.react(32194106, 'like');`
 
 ---
 
