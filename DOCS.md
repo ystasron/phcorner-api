@@ -1,4 +1,4 @@
-# PHCorner API — Function Documentation
+# Unofficial PHCorner API — Function Documentation
 
 Complete reference for every function exported by `index.js` and every method on
 `PhCornerClient`. Examples use the singleton (`require('./index')`), which loads

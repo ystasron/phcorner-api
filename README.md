@@ -1,4 +1,4 @@
-# autophcorner
+# Unofficial PHCorner.org API
 
 A **pure Node.js HTTP client** for PHCorner (`phcorner.org`) — no Chrome, no
 Puppeteer, no headless browser. It talks to the site directly with cookies,

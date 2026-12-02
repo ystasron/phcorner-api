@@ -1,8 +1,8 @@
 {
-  "name": "autophcorner",
+  "name": "unofficial-phcorner-org-api",
   "version": "1.0.0",
   "private": true,
-  "description": "Pure Node.js HTTP client for PHCorner login and profile automation.",
+  "description": "Unofficial PHCorner.org API client for login, profile, posting, and direct messages.",
   "main": "index.js",
   "scripts": {
     "login": "node src/login.js",
