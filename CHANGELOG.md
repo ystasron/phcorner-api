@@ -1,0 +1,46 @@
+# Changelog
+
+All notable changes to the unofficial PHCorner.org API are documented here.
+The project follows [Semantic Versioning](https://semver.org/).
+
+## [1.1.0] - 2026-12-02
+
+### Added
+
+- **Newest threads:** `getNewThreads(options?)` returns the newest threads,
+  site-wide by default or scoped to one board with `forum` (board id, URL, or
+  name). Supports `page`, `limit`, and `includeSticky`. `getLatestThreads` is an
+  alias. Each thread includes `id`, `title`, `url`, `author`, `authorId`,
+  `authorUrl`, `createdAt`, `createdTimestamp`, `replies`, `views`, `lastPostAt`,
+  `lastPostTimestamp`, `lastPostId`, `lastPoster`, `forum`, and `isSticky`.
+- **Reactions:** `sendReaction(post, reaction?)` reacts to a post by id or URL
+  (including `#post-<id>`), with reaction names `like`, `love`/`heart`, `haha`,
+  `wow`, `sad`, `angry`, or a numeric reaction id (1–6). Sending the same
+  reaction again removes it. `react` is an alias. Results report `ok`,
+  `postId`, `reactionId`, `action`, `removed`, and `error`.
+- **CLI:** `npm run post -- new-threads [forum] [--limit <n>] [--page <n>]
+  [--include-sticky] [--json]` lists newest threads, and
+  `npm run post -- react <post> [reaction]` sends a reaction.
+- **Parsing:** abbreviated reply/view counts such as `1K` are converted to
+  numbers, and pinned threads are excluded from newest-thread results unless
+  requested.
+
+### Changed
+
+- `README.md` and `DOCS.md` document the new thread-listing and reaction
+  functions, options, return shapes, and CLI commands.
+
+## [1.0.0] - 2026-12-02
+
+### Added
+
+- Pure Node.js PHCorner client with `impit` browser fingerprinting, cookie
+  sessions, login, and CSRF form handling.
+- Profile editing: avatar, bio, location, occupation, gender, "How did you find
+  us", date of birth, preferences, privacy, style, and timezone.
+- Forum and posting automation: board listing, resolving boards, starting threads,
+  replying (including quotes), editing posts, and bulk posting queues.
+- Direct messages: starting conversations, resolving members, and editing
+  messages.
+- CLI wrappers for login, profile, and posting under `npm run login`,
+  `npm run profile`, and `npm run post`.

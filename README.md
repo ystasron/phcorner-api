@@ -80,6 +80,9 @@ Reply to a thread, start a thread, or run a queue of posts:
 ```bash
 npm run post -- boards                              # list boards and their ids
 npm run post -- boards --json                       # same, as JSON
+npm run post -- new-threads                         # newest threads, site-wide
+npm run post -- new-threads Chitchat --limit 5      # newest threads in a board
+npm run post -- react https://phcorner.org/posts/32194106/ love
 npm run post -- thread Chitchat "My thread title" "Body of the post"
 npm run post -- thread 509 "My new thread title" "Body of the post"
 npm run post -- thread https://phcorner.org/forums/509/ "My title" "Body"
@@ -258,10 +261,14 @@ data.
 | `updatePrivacy(values)` | Generic map of privacy field -> value. |
 | `getForums()` | List boards: `{ id, title, url }[]`. Use it to choose where to post. |
 | `resolveForum(input)` | Resolve an id, URL, or board name to `{ id, title, url }`. |
+| `getNewThreads(options?)` | Newest threads. Site-wide by default; pass `forum` (id, URL, or name) to scope it to one board. Options: `forum`, `page`, `limit`, `includeSticky`. Returns `{ id, title, url, author, authorId, authorUrl, createdAt, createdTimestamp, replies, views, lastPostAt, lastPostTimestamp, lastPostId, lastPoster, forum, isSticky }[]`. |
+| `getLatestThreads(options?)` | Alias of `getNewThreads`. |
 | `createThread(forum, title, message, options?)` | Start a thread. `forum` is a board id, URL, or name (e.g. `"Chitchat"`). Options: `prefixId`, `tags`, `type` (`discussion`/`question`), `html`, `watch`, `file` (read body from a text file). |
 | `replyToThread(thread, message, options?)` | Reply to a thread. Options: `quotePostId`, `html`, `watch`, `file` (read body from a text file). |
 | `postThread(...)` / `reply(...)` | Aliases for the two methods above. |
 | `editPost(post, message, options?)` | Edit a thread post. `post` is a post id, post URL, or `#post-<id>` URL. Options: `html`, `file`/`messageFile`. |
+| `sendReaction(post, reaction?)` | React to a post. `post` is a post id or URL (including `#post-<id>`). `reaction` is `like`, `love`/`heart`, `haha`, `wow`, `sad`, `angry`, or an id (1–6); send the same reaction again to remove it. Returns `{ ok, postId, reactionId, action, removed, error, url }`. |
+| `react(post, reaction?)` | Alias of `sendReaction`. |
 | `resolveMember(input)` | Resolve a member id, URL, or username to `{ id, username, url }`. |
 | `sendMessage(recipient, title, message, options?)` | Start a direct message. `recipient` is an id, URL, or username. Options: `html`, `file`/`messageFile`, `openInvite`, `lock`. Requires DM permission. |
 | `sendDM(...)` / `startConversation(...)` | Aliases for `sendMessage`. |

@@ -32,6 +32,33 @@ function normalizeForumName(value) {
     .trim();
 }
 
+const REACTION_IDS = {
+  like: '1',
+  love: '2',
+  heart: '2',
+  haha: '3',
+  wow: '4',
+  sad: '5',
+  angry: '6',
+};
+
+function parseCount(value) {
+  const text = String(value == null ? '' : value).trim().replace(/,/g, '');
+  const match = /^(\d+(?:\.\d+)?)\s*([KMB])?$/i.exec(text);
+  if (!match) return 0;
+  const scale = { K: 1e3, M: 1e6, B: 1e9 }[(match[2] || '').toUpperCase()] || 1;
+  return Math.round(Number(match[1]) * scale);
+}
+
+function normalizeReaction(value) {
+  const raw = String(value == null ? '' : value).trim().toLowerCase();
+  if (/^\d+$/.test(raw)) return raw;
+  if (REACTION_IDS[raw]) return REACTION_IDS[raw];
+  throw new Error(
+    `Unknown reaction "${value}". Use a reaction id (1-6) or one of: ${Object.keys(REACTION_IDS).join(', ')}.`
+  );
+}
+
 const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -502,6 +529,106 @@ class PhCornerClient {
     };
   }
 
+  _parseThreadItems(html, fallbackForum = null) {
+    const $ = load(html);
+    const threads = [];
+
+    $('.structItem--thread').each((_, el) => {
+      const item = $(el);
+      const link = item.find('.structItem-title a[href*="/threads/"]').last();
+      const href = link.attr('href') || '';
+      const match = /^\/threads\/(?:[^/?#]+\.)?(\d+)/.exec(href);
+      if (!link.length || !match) return;
+
+      const id = match[1];
+      const author = item.find('.structItem-parts a.username').first();
+      const authorId = author.attr('data-user-id') || '';
+      const created = item.find('.structItem-startDate time').first();
+
+      const meta = {};
+      item.find('.structItem-cell--meta dl').each((__, dl) => {
+        const label = $(dl).find('dt').first().text().trim().toLowerCase();
+        const value = $(dl).find('dd').first().text().trim();
+        if (label) meta[label] = value;
+      });
+
+      const latest = item.find('.structItem-cell--latest');
+      const latestTime = item.find('.structItem-latestDate').first();
+      const latestPoster = latest.find('a.username').first();
+
+      let forum = fallbackForum ? { ...fallbackForum } : null;
+      if (!forum) {
+        const forumLink = item.find('.structItem-parts a[href*="/forums/"]').last();
+        const forumMatch = /^\/forums\/(?:[^/?#]+\.)?(\d+)/.exec(forumLink.attr('href') || '');
+        if (forumMatch) {
+          forum = {
+            id: forumMatch[1],
+            title: forumLink.text().replace(/\s+/g, ' ').trim(),
+            url: this._abs(`/forums/${forumMatch[1]}/`),
+          };
+        }
+      }
+
+      threads.push({
+        id,
+        title: link.text().replace(/\s+/g, ' ').trim(),
+        url: this._abs(`/threads/${id}/`),
+        author: author.text().replace(/\s+/g, ' ').trim(),
+        authorId,
+        authorUrl: authorId ? this._abs(`/members/${authorId}/`) : '',
+        createdAt: created.attr('datetime') || '',
+        createdTimestamp: Number(created.attr('data-timestamp')) || null,
+        replies: parseCount(meta.replies),
+        views: parseCount(meta.views),
+        lastPostAt: latestTime.attr('datetime') || '',
+        lastPostTimestamp: Number(latestTime.attr('data-timestamp')) || null,
+        lastPostId: parsePostId(latest.find('a[href*="#post-"]').first().attr('href') || ''),
+        lastPoster: latestPoster.text().replace(/\s+/g, ' ').trim(),
+        forum,
+        isSticky: item.find('.structItem-status--sticky').length > 0,
+      });
+    });
+
+    return threads;
+  }
+
+  async getNewThreads(options = {}) {
+    await this._ensureAuth();
+    if (typeof options === 'string' || typeof options === 'number') options = { forum: options };
+
+    const page = Math.max(1, Number(options.page) || 1);
+    let forum = null;
+    let path;
+
+    if (options.forum) {
+      forum = await this.resolveForum(options.forum);
+      path = `/forums/${forum.id}/?order=post_date&direction=desc`;
+      if (page > 1) path += `&page=${page}`;
+    } else {
+      path = page > 1 ? `/new-topics/page-${page}` : '/new-topics/';
+    }
+
+    const res = await this.http.get(path);
+    if (res.status === 403 || res.status === 404) {
+      throw new Error(
+        `Could not load newest threads (HTTP ${res.status}). You may not have permission to view them.`
+      );
+    }
+
+    const fallback = forum
+      ? { id: forum.id, title: forum.title, url: forum.url }
+      : null;
+    let threads = this._parseThreadItems(res.body, fallback);
+    if (!options.includeSticky) threads = threads.filter((thread) => !thread.isSticky);
+
+    const limit = Number(options.limit);
+    return Number.isFinite(limit) && limit > 0 ? threads.slice(0, limit) : threads;
+  }
+
+  getLatestThreads(options) {
+    return this.getNewThreads(options);
+  }
+
   async replyToThread(thread, message = '', options = {}) {
     ({ message, options } = this._prepareMessage(message, options));
     await this._ensureAuth();
@@ -570,6 +697,85 @@ class PhCornerClient {
     });
 
     return this._postResult(res, { postId });
+  }
+
+  async sendReaction(post, reaction = 'like') {
+    await this._ensureAuth();
+    const postId = parsePostId(post);
+    if (!postId) {
+      throw new Error(
+        `Cannot find a post id in "${post}". Pass a post URL (with #post-<id>) or numeric post id.`
+      );
+    }
+    const reactionId = normalizeReaction(reaction);
+
+    const pagePath = `/posts/${postId}/`;
+    const page = await this.http.get(pagePath);
+    if (page.status === 403 || page.status === 404) {
+      throw new Error(
+        `Post not found or you do not have permission to view it (HTTP ${page.status}).`
+      );
+    }
+
+    const token = getCsrf(page.body);
+    if (!token) throw new Error('Could not read the CSRF token to send a reaction.');
+
+    const params = new URLSearchParams();
+    params.set('reaction_id', reactionId);
+    params.set('_xfToken', token);
+    params.set('_xfResponseType', 'json');
+    params.set('_xfWithData', '1');
+
+    const res = await this.http.postForm(
+      `/posts/${postId}/react?reaction_id=${encodeURIComponent(reactionId)}`,
+      params,
+      { referer: this._abs(pagePath), headers: AJAX_HEADERS }
+    );
+
+    let json = null;
+    try {
+      json = JSON.parse(res.body);
+    } catch {
+      /* not a JSON response */
+    }
+
+    const rawErrors = json && json.errors;
+    const errors = Array.isArray(rawErrors)
+      ? rawErrors
+      : rawErrors && typeof rawErrors === 'object'
+        ? Object.values(rawErrors)
+        : [];
+    let error = errors.map((value) => String(value || '').trim()).filter(Boolean).join('; ');
+    if (!error && json && json.status === 'error') {
+      error = typeof json.message === 'string' ? json.message : 'Sending the reaction failed.';
+    }
+    if (!error && res.status >= 400) error = `HTTP ${res.status}`;
+    if (!error && !json) error = extractError(res.body);
+
+    const action = json && typeof json.action === 'string' ? json.action : '';
+    const ok = !error;
+    const siteReactionId = json ? Number(json.reactionId) : NaN;
+    const removed =
+      ok &&
+      (action === 'delete' ||
+        (!action &&
+          Boolean(json) &&
+          !(siteReactionId > 0) &&
+          (json.html !== undefined || json.linkReactionId !== undefined)));
+
+    return {
+      ok,
+      error: ok ? '' : error,
+      postId,
+      reactionId,
+      action,
+      removed,
+      url: res.url,
+    };
+  }
+
+  react(post, reaction) {
+    return this.sendReaction(post, reaction);
   }
 
   async createThread(forum, title = '', message = '', options = {}) {
