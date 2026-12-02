@@ -1,0 +1,863 @@
+const fs = require('fs');
+const path = require('path');
+const config = require('./config');
+const { CookieJar, HttpClient } = require('./http');
+const {
+  isLoggedIn,
+  getCsrf,
+  parseForm,
+  setField,
+  extractFlash,
+  extractError,
+  stripTags,
+  load,
+} = require('./form');
+const {
+  textToHtml,
+  parseThreadId,
+  parseForumId,
+  parsePostId,
+  parseMessageId,
+} = require('./content');
+
+const AJAX_HEADERS = {
+  accept: 'application/json, text/javascript, */*; q=0.01',
+  'x-requested-with': 'XMLHttpRequest',
+};
+
+function normalizeForumName(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+const MIME = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+};
+
+function mimeType(file) {
+  return MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+}
+
+function normalizeCredentials(input = {}) {
+  return {
+    login: input.login || input.email || input.username || '',
+    password: input.password || '',
+  };
+}
+
+class PhCornerClient {
+  constructor(options = {}) {
+    this.config = { ...config, ...options };
+    this.credentials = normalizeCredentials({
+      ...config.credentials,
+      ...(options.credentials || {}),
+      ...(options.login || options.email ? options : {}),
+    });
+    this.jar = new CookieJar();
+    this.http = new HttpClient({
+      baseUrl: this.config.baseUrl,
+      jar: this.jar,
+      browser: this.config.browser,
+      requestDelay: this.config.requestDelay,
+    });
+    this._sessionLoaded = false;
+    this._authenticated = false;
+  }
+
+  async _loadSession() {
+    if (this._sessionLoaded) return this;
+    this._sessionLoaded = true;
+    try {
+      if (fs.existsSync(this.config.sessionFile)) {
+        const data = JSON.parse(fs.readFileSync(this.config.sessionFile, 'utf8'));
+        if (Array.isArray(data.cookies)) this.jar.load(data.cookies);
+      }
+    } catch {
+      /* ignore corrupt session */
+    }
+    return this;
+  }
+
+  async saveSession() {
+    await this._loadSession();
+    const payload = {
+      savedAt: new Date().toISOString(),
+      url: this.config.baseUrl,
+      cookies: this.jar.serialize(),
+    };
+    fs.writeFileSync(this.config.sessionFile, JSON.stringify(payload, null, 2));
+    return payload;
+  }
+
+  async getCookies() {
+    await this._loadSession();
+    return this.jar.serialize();
+  }
+
+  async login(credentials = {}, options = {}) {
+    if (typeof credentials === 'string') credentials = { login: credentials };
+    await this._loadSession();
+
+    const creds = normalizeCredentials({
+      ...this.credentials,
+      ...credentials,
+    });
+
+    if (options.force) {
+      this.jar.clear();
+      this._authenticated = false;
+    }
+
+    if (!options.force && this.jar.has('xf_user')) {
+      const check = await this.http.get('/account/');
+      if (isLoggedIn(check.body)) {
+        this._authenticated = true;
+        await this.saveSession();
+        return this;
+      }
+    }
+
+    if (!creds.login || !creds.password) {
+      throw new Error(
+        'Missing credentials. Pass { login, password } or set PHC_LOGIN / PHC_PASSWORD.'
+      );
+    }
+
+    const loginPage = await this.http.get('/login/', {
+      referer: `${this.config.baseUrl}/`,
+    });
+    const form = parseForm(loginPage.body, '/login/login');
+    if (!form) {
+      throw new Error('Login form not found. The site layout changed or the request was blocked.');
+    }
+
+    const token = getCsrf(loginPage.body);
+    if (!form.params.has('_xfToken') && token) form.params.set('_xfToken', token);
+    form.params.set('login', creds.login);
+    form.params.set('password', creds.password);
+    form.params.set('remember', '1');
+    if (!form.params.has('_xfRedirect')) form.params.set('_xfRedirect', `${this.config.baseUrl}/`);
+
+    await this.http.postForm('/login/login', form.params, {
+      referer: `${this.config.baseUrl}/login/`,
+    });
+
+    const account = await this.http.get('/account/');
+    if (!isLoggedIn(account.body)) {
+      const error = extractError(account.body);
+      throw new Error(`Login failed${error ? `: ${error}` : '.'}`);
+    }
+
+    this.credentials = creds;
+    this._authenticated = true;
+    await this.saveSession();
+    return this;
+  }
+
+  async isLoggedIn() {
+    await this._loadSession();
+    const account = await this.http.get('/account/');
+    const ok = isLoggedIn(account.body);
+    if (ok) this._authenticated = true;
+    return ok;
+  }
+
+  async logout() {
+    await this._loadSession();
+    this.jar.clear();
+    this._authenticated = false;
+    try {
+      fs.unlinkSync(this.config.sessionFile);
+    } catch {
+      /* no session file */
+    }
+    return this;
+  }
+
+  clearSession() {
+    return this.logout();
+  }
+
+  async _ensureAuth() {
+    await this._loadSession();
+    if (this._authenticated) return this;
+
+    if (this.jar.has('xf_user')) {
+      const account = await this.http.get('/account/');
+      if (isLoggedIn(account.body)) {
+        this._authenticated = true;
+        return this;
+      }
+    }
+
+    if (this.credentials.login && this.credentials.password) {
+      return this.login(this.credentials);
+    }
+
+    throw new Error(
+      'Not logged in. Call await client.login({ login, password }) first, or set PHC_LOGIN / PHC_PASSWORD.'
+    );
+  }
+
+  _profileFromHtml(html) {
+    const form = parseForm(html, '/account/account-details');
+    if (!form) throw new Error('Account details form not found. Are you logged in?');
+
+    const $ = form.$;
+    const input = (name) => form.form.find(`input[name="${name}"]`).attr('value') || '';
+    const gender = form.form.find('input[name="custom_fields[gender]"]:checked').attr('value') || '';
+    const bio = form.form.find('textarea[name="about_html"]').text() || '';
+
+    const usernameRow = $('.formRow')
+      .filter((_, el) => $(el).find('.formRow-label').first().text().trim() === 'Username')
+      .first();
+    const username = usernameRow.find('dd').first().text().trim().replace(/\s+/g, ' ');
+
+    let dateOfBirth = '';
+    const dobRow = $('.formRow')
+      .filter((_, el) => $(el).find('.formRow-label').first().text().trim() === 'Date of birth')
+      .first();
+    if (dobRow.length && !dobRow.find('select[name="dob_month"]').length) {
+      const dd = dobRow.find('dd').first().clone();
+      dd.find('.formRow-explain').remove();
+      dateOfBirth = dd.text().trim().replace(/\s+/g, ' ');
+    }
+
+    return {
+      username,
+      bio,
+      location: input('profile[location]'),
+      occupation: input('custom_fields[occupation]'),
+      howDidYouFindUs: input('custom_fields[howdidyoufindus]'),
+      gender,
+      dateOfBirth,
+      _form: form,
+    };
+  }
+
+  async getProfile() {
+    await this._ensureAuth();
+    const page = await this.http.get('/account/account-details');
+    const profile = this._profileFromHtml(page.body);
+    delete profile._form;
+    return profile;
+  }
+
+  _setDateOfBirth(form, dob) {
+    const hasMonth = form.fields.find((f) => f.name === 'dob_month');
+    if (!hasMonth) {
+      throw new Error(
+        'Date of birth can no longer be changed here (already set). PHCorner locks it after the first save — contact an admin.'
+      );
+    }
+    if (!dob || dob === 'none') {
+      setField(form, 'dob_month', '0');
+      setField(form, 'dob_day', '');
+      setField(form, 'dob_year', '');
+      return;
+    }
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(dob);
+    if (!m) throw new Error('dob must be YYYY-MM-DD (or "none")');
+    setField(form, 'dob_month', String(Number(m[2])));
+    setField(form, 'dob_day', Number(m[3]));
+    setField(form, 'dob_year', m[1]);
+  }
+
+  async updateAccountDetails(fields = {}) {
+    await this._ensureAuth();
+    const page = await this.http.get('/account/account-details');
+    const form = parseForm(page.body, '/account/account-details');
+    if (!form) throw new Error('Account details form not found.');
+
+    const bioValue = fields.bio !== undefined ? fields.bio : fields.about;
+
+    if (bioValue !== undefined) setField(form, 'about_html', bioValue);
+    if (fields.location !== undefined) setField(form, 'profile[location]', fields.location);
+    if (fields.occupation !== undefined)
+      setField(form, 'custom_fields[occupation]', fields.occupation);
+    if (fields.findus !== undefined)
+      setField(form, 'custom_fields[howdidyoufindus]', fields.findus);
+    if (fields.gender !== undefined) setField(form, 'custom_fields[gender]', fields.gender);
+    if (fields.dob !== undefined) this._setDateOfBirth(form, fields.dob);
+
+    const res = await this.http.postForm('/account/account-details', form.params, {
+      referer: `${this.config.baseUrl}/account/account-details`,
+    });
+
+    const check = await this.http.get('/account/account-details');
+    const after = this._profileFromHtml(check.body);
+
+    const failed = [];
+    if (bioValue !== undefined && stripTags(after.bio) !== stripTags(bioValue)) failed.push('bio');
+    if (fields.location !== undefined && after.location !== fields.location) failed.push('location');
+    if (fields.occupation !== undefined && after.occupation !== fields.occupation)
+      failed.push('occupation');
+    if (fields.findus !== undefined && after.howDidYouFindUs !== fields.findus)
+      failed.push('howDidYouFindUs');
+    if (fields.gender !== undefined) {
+      const expected = fields.gender === 'none' ? '' : fields.gender;
+      if (after.gender !== expected) failed.push('gender');
+    }
+
+    return this._result(res, failed, { profile: after });
+  }
+
+  setBio(text) {
+    return this.updateAccountDetails({ bio: text });
+  }
+  setLocation(text) {
+    return this.updateAccountDetails({ location: text });
+  }
+  setOccupation(text) {
+    return this.updateAccountDetails({ occupation: text });
+  }
+  setHowDidYouFindUs(text) {
+    return this.updateAccountDetails({ findus: text });
+  }
+  setGender(gender) {
+    return this.updateAccountDetails({ gender });
+  }
+  setDateOfBirth(dob) {
+    return this.updateAccountDetails({ dob });
+  }
+
+  _abs(pathOrUrl) {
+    if (!pathOrUrl) return '';
+    return /^https?:\/\//i.test(pathOrUrl)
+      ? pathOrUrl
+      : `${this.config.baseUrl}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+  }
+
+  _readTextFile(file) {
+    const abs = path.resolve(file);
+    if (!fs.existsSync(abs)) throw new Error(`File not found: ${abs}`);
+    return fs.readFileSync(abs, 'utf8').replace(/^\uFEFF/, '');
+  }
+
+  _prepareMessage(message, options = {}) {
+    if (message && typeof message === 'object' && !Buffer.isBuffer(message)) {
+      options = { ...message, ...options };
+      message = '';
+    }
+    const file = options.file || options.messageFile;
+    if (file) message = this._readTextFile(file);
+    return { message, options };
+  }
+
+  async _loadEditForm(pagePath, label) {
+    const page = await this.http.get(pagePath);
+    if (page.status === 403 || page.status === 404) {
+      throw new Error(
+        `You can no longer edit this ${label} (HTTP ${page.status}). The edit time limit may have expired, or you do not have permission.`
+      );
+    }
+    const form = parseForm(page.body, pagePath);
+    if (!form) {
+      throw new Error(`Edit form not found. You may not have permission to edit this ${label}.`);
+    }
+    return form;
+  }
+
+  async getForums() {
+    await this._ensureAuth();
+    const page = await this.http.get('/forums/');
+    const $ = load(page.body);
+    const seen = new Set();
+    const forums = [];
+
+    $('a[href*="/forums/"]').each((_, el) => {
+      const href = ($(el).attr('href') || '').replace(/^https?:\/\/[^/]+/i, '');
+      const title = $(el).text().trim().replace(/\s+/g, ' ');
+      const match = /^\/forums\/(?:[^/?#]+\.)?(\d+)\/?$/.exec(href);
+      if (!match || !title) return;
+      const id = match[1];
+      if (seen.has(id)) return;
+      seen.add(id);
+      forums.push({ id, title, url: this._abs(`/forums/${id}/`) });
+    });
+
+    return forums;
+  }
+
+  async resolveForum(input) {
+    const value = String(input == null ? '' : input).trim();
+    if (!value) throw new Error('Forum is required. Pass a board id, URL, or name.');
+
+    if (/^\d+$/.test(value) || /\/forums\//i.test(value)) {
+      const id = parseForumId(value);
+      return { id, title: '', url: this._abs(`/forums/${id}/`) };
+    }
+
+    const forums = await this.getForums();
+    const target = normalizeForumName(value);
+    const targetCompact = target.replace(/\s+/g, '');
+    const compact = (text) => normalizeForumName(text).replace(/\s+/g, '');
+
+    let matches = forums.filter(
+      (forum) =>
+        normalizeForumName(forum.title) === target || compact(forum.title) === targetCompact
+    );
+
+    if (!matches.length) {
+      matches = forums.filter((forum) => {
+        const name = normalizeForumName(forum.title);
+        const nameCompact = compact(forum.title);
+        return (
+          (name && (name.includes(target) || target.includes(name))) ||
+          (nameCompact &&
+            (nameCompact.includes(targetCompact) || targetCompact.includes(nameCompact)))
+        );
+      });
+    }
+
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      throw new Error(
+        `Ambiguous board "${input}". Matches: ${matches.map((f) => f.title).join(', ')}. Use a more specific name or the numeric id.`
+      );
+    }
+    throw new Error(
+      `Board not found: "${input}". Call getForums() to list ids, or pass a numeric id.`
+    );
+  }
+
+  _ajaxForm(form) {
+    form.params.set('_xfResponseType', 'json');
+    form.params.set('_xfWithData', '1');
+    return form;
+  }
+
+  _postResult(res, extra = {}) {
+    let json = null;
+    try {
+      json = JSON.parse(res.body);
+    } catch {
+      /* not a JSON response */
+    }
+
+    if (json && typeof json === 'object' && !Array.isArray(json)) {
+      const flash = typeof json.message === 'string' ? json.message : '';
+      const errors = json.errors && typeof json.errors === 'object' ? json.errors : {};
+      const messages = [...new Set(Object.values(errors).map((v) => String(v || '').trim()).filter(Boolean))];
+
+      if (json.status === 'error' || messages.length) {
+        return {
+          ok: false,
+          flash: '',
+          error: messages.length ? messages.join('; ') : flash || 'Posting failed.',
+          errors,
+          url: res.url,
+          redirect: '',
+          ...extra,
+        };
+      }
+
+      const redirect = json.redirect ? this._abs(json.redirect) : '';
+      let threadId = extra.threadId || '';
+      if (redirect) {
+        try {
+          threadId = parseThreadId(redirect) || threadId;
+        } catch {
+          /* redirect points at a direct message or another resource */
+        }
+      }
+      const postId = redirect ? parsePostId(redirect) : '';
+      const conversationMatch =
+        /\/direct-messages\/(?:[^/?#]+\.)?(\d+)/i.exec(redirect) ||
+        /\/conversations\/(?:[^/?#]+\.)?(\d+)/i.exec(redirect);
+      const conversationId = conversationMatch ? conversationMatch[1] : '';
+
+      return {
+        ok: true,
+        flash,
+        error: '',
+        errors: {},
+        url: res.url,
+        redirect,
+        ...(threadId ? { threadId } : {}),
+        ...(postId ? { postId } : {}),
+        ...(conversationId ? { conversationId } : {}),
+        ...extra,
+      };
+    }
+
+    const error = extractError(res.body);
+    const flash = extractFlash(res.body);
+    const ok = !error;
+    return {
+      ok,
+      flash,
+      error: ok ? '' : error,
+      errors: {},
+      url: res.url,
+      redirect: ok ? res.url : '',
+      ...extra,
+    };
+  }
+
+  async replyToThread(thread, message = '', options = {}) {
+    ({ message, options } = this._prepareMessage(message, options));
+    await this._ensureAuth();
+    const threadId = parseThreadId(thread);
+
+    const pagePath = options.quotePostId
+      ? `/threads/${threadId}/reply?quote=${encodeURIComponent(options.quotePostId)}`
+      : `/threads/${threadId}/reply`;
+    const page = await this.http.get(pagePath);
+    const form = parseForm(page.body, `/threads/${threadId}/add-reply`);
+    if (!form) {
+      throw new Error(
+        'Reply form not found. The thread may be locked, or you may not have permission to reply.'
+      );
+    }
+
+    const newHtml = options.html ? String(message || '') : textToHtml(message);
+    if (!newHtml.trim() && !options.quotePostId) {
+      throw new Error('Message is empty.');
+    }
+
+    const current = form.fields.find((f) => f.name === 'message_html');
+    const currentHtml = current ? current.value : '';
+    let value = newHtml;
+    if (currentHtml) {
+      if (/<p><\/p>\s*$/.test(currentHtml)) {
+        value = currentHtml.replace(/<p><\/p>\s*$/, newHtml);
+      } else {
+        value = currentHtml + newHtml;
+      }
+    }
+    setField(form, 'message_html', value);
+    if (options.watch !== undefined) setField(form, 'watch_thread', options.watch);
+
+    this._ajaxForm(form);
+    const res = await this.http.postForm(form.action || `/threads/${threadId}/add-reply`, form.params, {
+      referer: this._abs(pagePath),
+      headers: AJAX_HEADERS,
+    });
+
+    return this._postResult(res, { threadId });
+  }
+
+  reply(thread, message, options) {
+    return this.replyToThread(thread, message, options);
+  }
+
+  async editPost(post, message = '', options = {}) {
+    ({ message, options } = this._prepareMessage(message, options));
+    await this._ensureAuth();
+    const postId = parsePostId(post);
+    if (!postId) {
+      throw new Error(`Cannot find a post id in "${post}". Pass a post URL or numeric id.`);
+    }
+
+    const pagePath = `/posts/${postId}/edit`;
+    const form = await this._loadEditForm(pagePath, 'post');
+    const messageHtml = options.html ? String(message || '') : textToHtml(message);
+    if (!messageHtml.trim()) throw new Error('Message is empty.');
+
+    setField(form, 'message_html', messageHtml);
+    this._ajaxForm(form);
+    const res = await this.http.postForm(form.action || pagePath, form.params, {
+      referer: this._abs(pagePath),
+      headers: AJAX_HEADERS,
+    });
+
+    return this._postResult(res, { postId });
+  }
+
+  async createThread(forum, title = '', message = '', options = {}) {
+    ({ message, options } = this._prepareMessage(message, options));
+    await this._ensureAuth();
+    const resolvedForum = await this.resolveForum(forum);
+    const forumId = resolvedForum.id;
+
+    if (!String(title || '').trim()) throw new Error('Thread title is required.');
+    const messageHtml = options.html ? String(message || '') : textToHtml(message);
+    if (!messageHtml.trim()) throw new Error('Message is empty.');
+
+    const pagePath = `/forums/${forumId}/post-thread`;
+    const page = await this.http.get(pagePath);
+    const form = parseForm(page.body, pagePath);
+    if (!form) {
+      throw new Error(
+        'New thread form not found. The forum may be read-only, or you may not have permission to post.'
+      );
+    }
+
+    const discussionType = options.type || 'discussion';
+    if (discussionType === 'poll') {
+      throw new Error('Poll threads are not supported by this client. Use "discussion" or "question".');
+    }
+
+    for (const key of [...form.params.keys()]) {
+      if (key.startsWith('poll[')) form.params.delete(key);
+    }
+
+    setField(form, 'title', title);
+    setField(form, 'message_html', messageHtml);
+    setField(form, 'discussion_type', discussionType);
+    if (options.prefixId !== undefined) setField(form, 'prefix_id', options.prefixId);
+    if (options.tags !== undefined) {
+      const tags = Array.isArray(options.tags) ? options.tags.join(', ') : options.tags;
+      setField(form, 'tags', tags);
+    }
+    if (options.watch !== undefined) setField(form, 'watch_thread', options.watch);
+
+    this._ajaxForm(form);
+    const res = await this.http.postForm(form.action || pagePath, form.params, {
+      referer: this._abs(pagePath),
+      headers: AJAX_HEADERS,
+    });
+
+    return this._postResult(res, {
+      forumId,
+      ...(resolvedForum.title ? { forumTitle: resolvedForum.title } : {}),
+    });
+  }
+
+  postThread(forum, title, message, options) {
+    return this.createThread(forum, title, message, options);
+  }
+
+  async resolveMember(member) {
+    const value = String(member == null ? '' : member).trim();
+    if (!value) throw new Error('Recipient is required (member id, URL, or username).');
+
+    const match = /\/members\/(?:[^/?#]+\.)?(\d+)/i.exec(value);
+    if (/^\d+$/.test(value) || match) {
+      const id = match ? match[1] : value;
+      const page = await this.http.get(`/members/${id}/`);
+      if (page.status === 403 || page.status === 404) {
+        throw new Error(`Member not found: ${value}`);
+      }
+      const $ = load(page.body);
+      const username = $('.memberHeader-name, h1.p-title-value')
+        .first()
+        .text()
+        .trim()
+        .replace(/\s+/g, ' ');
+      if (!username) throw new Error(`Could not read the username for member ${id}.`);
+      return { id, username, url: this._abs(`/members/${id}/`) };
+    }
+
+    return { id: '', username: value.replace(/^@/, ''), url: '' };
+  }
+
+  async sendMessage(recipient, title = '', message = '', options = {}) {
+    ({ message, options } = this._prepareMessage(message, options));
+    await this._ensureAuth();
+
+    if (!String(title || '').trim()) throw new Error('Direct message title is required.');
+    const member = await this.resolveMember(recipient);
+    const messageHtml = options.html ? String(message || '') : textToHtml(message);
+    if (!messageHtml.trim()) throw new Error('Message is empty.');
+
+    const page = await this.http.get('/direct-messages/add');
+    if (page.status === 403 || page.status === 404) {
+      throw new Error(
+        `You do not have permission to start direct messages on this account (HTTP ${page.status}).`
+      );
+    }
+
+    const form = parseForm(page.body, '/direct-messages/add');
+    if (!form) {
+      throw new Error(
+        'Direct message form not found. You may not have permission to start direct messages.'
+      );
+    }
+
+    if (form.fields.some((f) => f.name === 'recipients')) {
+      setField(form, 'recipients', member.username);
+    } else if (member.id && form.fields.some((f) => f.name === 'recipient_id')) {
+      setField(form, 'recipient_id', member.id);
+    } else {
+      throw new Error('Recipient field not found in the direct message form.');
+    }
+
+    setField(form, 'title', title);
+    setField(form, 'message_html', messageHtml);
+    if (options.openInvite !== undefined) setField(form, 'open_invite', options.openInvite);
+    if (options.lock !== undefined) setField(form, 'conversation_locked', options.lock);
+
+    this._ajaxForm(form);
+    const res = await this.http.postForm(form.action || '/direct-messages/add', form.params, {
+      referer: this._abs('/direct-messages/add'),
+      headers: AJAX_HEADERS,
+    });
+
+    return this._postResult(res, { recipient: member.username, title });
+  }
+
+  sendDM(recipient, title, message, options) {
+    return this.sendMessage(recipient, title, message, options);
+  }
+
+  startConversation(recipient, title, message, options) {
+    return this.sendMessage(recipient, title, message, options);
+  }
+
+  async editMessage(messageInput, message = '', options = {}) {
+    ({ message, options } = this._prepareMessage(message, options));
+    await this._ensureAuth();
+    const messageId = parseMessageId(messageInput);
+
+    const pagePath = `/direct-messages/replies/${messageId}/edit`;
+    const form = await this._loadEditForm(pagePath, 'direct message');
+    const messageHtml = options.html ? String(message || '') : textToHtml(message);
+    if (!messageHtml.trim()) throw new Error('Message is empty.');
+
+    setField(form, 'message_html', messageHtml);
+    this._ajaxForm(form);
+    const res = await this.http.postForm(form.action || pagePath, form.params, {
+      referer: this._abs(pagePath),
+      headers: AJAX_HEADERS,
+    });
+
+    return this._postResult(res, { messageId });
+  }
+
+  editDM(messageInput, message, options) {
+    return this.editMessage(messageInput, message, options);
+  }
+
+  _avatarUrl(html) {
+    const { load } = require('./form');
+    const $ = load(html);
+    return (
+      $('img')
+        .map((_, el) => $(el).attr('src'))
+        .get()
+        .find((src) => src && /\/avatars\//.test(src)) || ''
+    );
+  }
+
+  async setAvatar(file) {
+    await this._ensureAuth();
+    const abs = path.resolve(file);
+    if (!fs.existsSync(abs)) throw new Error(`File not found: ${abs}`);
+
+    const page = await this.http.get('/account/avatar');
+    const { load } = require('./form');
+    const $ = load(page.body);
+    const form = $('form[action="/account/avatar"]').first();
+    if (!form.length) throw new Error('Avatar form not found.');
+    const token = form.find('input[name="_xfToken"]').attr('value') || getCsrf(page.body);
+    const before = this._avatarUrl(page.body);
+
+    const data = new FormData();
+    data.append('_xfToken', token);
+    data.append('avatar_crop_x', form.find('input[name="avatar_crop_x"]').attr('value') || '0');
+    data.append('avatar_crop_y', form.find('input[name="avatar_crop_y"]').attr('value') || '0');
+    data.append('use_custom', '1');
+    const buffer = fs.readFileSync(abs);
+    data.append('upload', new Blob([buffer], { type: mimeType(abs) }), path.basename(abs));
+
+    const res = await this.http.postMultipart('/account/avatar', data, {
+      referer: `${this.config.baseUrl}/account/avatar`,
+    });
+
+    const check = await this.http.get('/account/avatar');
+    const avatar = this._avatarUrl(check.body);
+    const error = extractError(res.body);
+    const ok = !error && Boolean(avatar);
+
+    return {
+      ok,
+      flash: extractFlash(res.body),
+      error: ok ? '' : error || 'Avatar update was not confirmed.',
+      url: res.url,
+      avatar,
+      changed: Boolean(avatar) && avatar !== before,
+    };
+  }
+
+  async deleteAvatar() {
+    await this._ensureAuth();
+    const page = await this.http.get('/account/avatar');
+    const { load } = require('./form');
+    const $ = load(page.body);
+    const form = $('form[action="/account/avatar"]').first();
+    if (!form.length) throw new Error('Avatar form not found.');
+    const token = form.find('input[name="_xfToken"]').attr('value') || getCsrf(page.body);
+
+    const data = new FormData();
+    data.append('_xfToken', token);
+    data.append('delete_avatar', '1');
+
+    const res = await this.http.postMultipart('/account/avatar', data, {
+      referer: `${this.config.baseUrl}/account/avatar`,
+    });
+    const error = extractError(res.body);
+    return { ok: !error, flash: extractFlash(res.body), error, url: res.url };
+  }
+
+  async updatePreferences(values = {}) {
+    return this._updateForm('/account/preferences', '/account/preferences', values);
+  }
+
+  async setStyle(variation) {
+    const map = { system: '', light: 'default', dark: 'alternate' };
+    const value = map[variation] !== undefined ? map[variation] : variation;
+    return this.updatePreferences({ 'user[style_variation]': value });
+  }
+
+  async setTimezone(timezone) {
+    return this.updatePreferences({ 'user[timezone]': timezone });
+  }
+
+  async updatePrivacy(values = {}) {
+    return this._updateForm('/account/privacy', '/account/privacy', values);
+  }
+
+  async _updateForm(pagePath, action, values) {
+    await this._ensureAuth();
+    const page = await this.http.get(pagePath);
+    const form = parseForm(page.body, action);
+    if (!form) throw new Error(`Form not found: ${action}`);
+    for (const [name, value] of Object.entries(values)) setField(form, name, value);
+    const res = await this.http.postForm(action, form.params, {
+      referer: `${this.config.baseUrl}${pagePath}`,
+    });
+    return this._result(res, []);
+  }
+
+  _result(res, failedFields, extra = {}) {
+    const flash = extractFlash(res.body);
+    const error = extractError(res.body);
+    const ok = !error && failedFields.length === 0;
+    let message = error;
+    if (!message && failedFields.length) {
+      message = `Update not saved: ${failedFields.join(', ')}`;
+    }
+    return { ok, flash, error: message, url: res.url, ...extra };
+  }
+
+  get(pathOrUrl, options) {
+    return this.http.get(pathOrUrl, options);
+  }
+
+  request(method, pathOrUrl, options) {
+    return this.http.request(method, pathOrUrl, options);
+  }
+
+  disconnect() {
+    return this;
+  }
+
+  close() {
+    return this;
+  }
+
+  async quit() {
+    return this;
+  }
+}
+
+module.exports = { PhCornerClient, normalizeCredentials };

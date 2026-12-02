@@ -1,0 +1,17 @@
+{
+  "name": "autophcorner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pure Node.js HTTP client for PHCorner login and profile automation.",
+  "main": "index.js",
+  "scripts": {
+    "login": "node src/login.js",
+    "profile": "node src/profile.js",
+    "post": "node src/post.js"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "dotenv": "^17.2.3",
+    "impit": "^0.14.9"
+  }
+}
