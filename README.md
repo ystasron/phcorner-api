@@ -175,8 +175,8 @@ Bulk file format (posts.json):
 ## API reference
 
 All async write methods return { ok, flash, error, url }. Reads return plain
-data. See DOCS.md for every function with its description and a runnable
-example.
+data. See [DOCS.md](./DOCS.md) for every function with its description and a
+runnable example.
 
 Main groups:
 
