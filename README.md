@@ -18,6 +18,8 @@ or drive it from small CLI wrappers.
 Note: PHCorner permanently locks the date of birth after it is first saved.
 Only a forum administrator can correct it, so setting it is guarded.
 
+See [CHANGELOG.md](./CHANGELOG.md) for updates.
+
 ## Requirements
 
 - Node.js 20+ (tested on Node 24)
