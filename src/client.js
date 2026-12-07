@@ -555,6 +555,82 @@ class PhCornerClient {
     };
   }
 
+  async deleteStatus(options = {}) {
+    if (typeof options === 'string' || typeof options === 'number') {
+      options = { profilePostId: options };
+    }
+    await this._ensureAuth();
+
+    const userId = await this._currentUserId();
+    let profilePostId = options.profilePostId || options.postId || '';
+
+    if (!profilePostId) {
+      const page = await this.http.get(`/members/${userId}/`);
+      const $ = load(page.body);
+      $('article[data-author-id]').each((_, el) => {
+        if (profilePostId) return;
+        if ($(el).attr('data-author-id') !== String(userId)) return;
+        const href =
+          $(el).find('a[href*="/profile-posts/"][href$="/delete"]').last().attr('href') || '';
+        const match = /\/profile-posts\/(\d+)\/delete/.exec(href);
+        if (match) profilePostId = match[1];
+      });
+      if (!profilePostId) throw new Error('No status found on your profile to delete.');
+    }
+
+    const deletePath = `/profile-posts/${profilePostId}/delete`;
+    const page = await this.http.get(deletePath);
+    if (page.status === 403) {
+      throw new Error(`You do not have permission to delete status ${profilePostId} (HTTP 403).`);
+    }
+    const form = parseForm(page.body, deletePath);
+    if (!form) throw new Error(`Delete form not found for status ${profilePostId}.`);
+
+    if (options.reason) setField(form, 'reason', options.reason);
+    if (options.hard) setField(form, 'hard_delete', true);
+    this._ajaxForm(form);
+    const res = await this.http.postForm(deletePath, form.params, {
+      referer: this._abs(deletePath),
+      headers: AJAX_HEADERS,
+    });
+
+    return { ...this._postResult(res), profilePostId, deleted: true };
+  }
+
+  async deleteMusic(options = {}) {
+    if (typeof options === 'string' || typeof options === 'number') {
+      options = { trackId: options };
+    }
+    await this._ensureAuth();
+
+    let trackId = options.trackId || options.id || '';
+    if (!trackId) trackId = await this._latestMusicId();
+    if (!trackId) throw new Error('No profile music track found to delete.');
+
+    const deletePath = `/user-profile-music/${trackId}/delete`;
+    const page = await this.http.get(deletePath);
+    if (page.status === 403) {
+      throw new Error(`You do not have permission to delete track ${trackId} (HTTP 403).`);
+    }
+    const form = parseForm(page.body, deletePath);
+    if (!form) throw new Error(`Delete form not found for track ${trackId}.`);
+
+    if (options.reason) setField(form, 'reason', options.reason);
+    if (options.hard) setField(form, 'hard_delete', true);
+    this._ajaxForm(form);
+    const res = await this.http.postForm(deletePath, form.params, {
+      referer: this._abs(deletePath),
+      headers: AJAX_HEADERS,
+    });
+
+    return {
+      ...this._postResult(res),
+      trackId,
+      trackUrl: this._abs(`/user-profile-music/${trackId}/`),
+      deleted: true,
+    };
+  }
+
   _abs(pathOrUrl) {
     if (!pathOrUrl) return '';
     return /^https?:\/\//i.test(pathOrUrl)

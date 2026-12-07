@@ -189,7 +189,8 @@ Main groups:
   disconnect
 - Profile: getProfile, updateAccountDetails, setBio, setLocation,
   setOccupation, setHowDidYouFindUs, setGender, setDateOfBirth,
-  setStatus / updateStatus, uploadMusic, setAvatar, deleteAvatar
+  setStatus / updateStatus, deleteStatus, uploadMusic, deleteMusic, setAvatar,
+  deleteAvatar
 - Preferences and privacy: updatePreferences, setStyle, setTimezone,
   updatePrivacy
 - Forums and threads: getForums, resolveForum, getNewThreads / getLatestThreads,

@@ -43,7 +43,9 @@ Usage:
   node src/profile.js gender <male|female|none>
   node src/profile.js dob <YYYY-MM-DD>        (permanent; needs --yes-i-understand)
   node src/profile.js status "<text>"
+  node src/profile.js status --delete [profilePostId]
   node src/profile.js music <audioPath> [--title "Name"] [--artist "Name"] [--album "Name"] [--cover <imagePath>]
+  node src/profile.js music --delete [trackId]
   node src/profile.js avatar <imagePath>
   node src/profile.js avatar --delete
   node src/profile.js details --bio "<text>" --location "<text>" --occupation "<text>" --gender male --findus "<text>"
@@ -97,9 +99,16 @@ async function main() {
         result = await client.setDateOfBirth(rest.find((a) => a !== '--yes-i-understand'));
         break;
       case 'status':
-        result = await client.setStatus(rest.join(' '));
+        result =
+          rest[0] === '--delete'
+            ? await client.deleteStatus(rest[1])
+            : await client.setStatus(rest.join(' '));
         break;
       case 'music': {
+        if (rest[0] === '--delete') {
+          result = await client.deleteMusic(rest[1]);
+          break;
+        }
         const flags = parseFlags(rest.slice(1));
         result = await client.uploadMusic(rest[0], {
           title: flags.title,
@@ -147,6 +156,9 @@ async function main() {
       if (!result.ok) {
         console.error(`Failed: ${result.error}`);
         process.exitCode = 1;
+      } else if (result.deleted) {
+        const what = result.profilePostId ? `status #${result.profilePostId}` : `track #${result.trackId}`;
+        console.log(`Deleted ${what}${result.flash ? `: ${result.flash}` : '.'}`);
       } else if (result.trackUrl) {
         console.log(`Music uploaded: ${result.title || result.trackId} -> ${result.trackUrl}`);
       } else {

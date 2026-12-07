@@ -14,7 +14,7 @@ See the [README](./README.md) for install, configuration, and CLI usage.
 
 - [Client functions](#client-functions): `login`, `createClient`, `client`, `PhCornerClient`
 - [Session functions](#session-functions): `isLoggedIn`, `logout`, `clearSession`, `saveSession`, `getCookies`, `disconnect`, `close`, `quit`
-- [Account functions](#account-functions): `getProfile`, `updateAccountDetails`, `setBio`, `setLocation`, `setOccupation`, `setHowDidYouFindUs`, `setGender`, `setDateOfBirth`, `setStatus`, `updateStatus`, `uploadMusic`, `setAvatar`, `deleteAvatar`, `updatePreferences`, `setStyle`, `setTimezone`, `updatePrivacy`
+- [Account functions](#account-functions): `getProfile`, `updateAccountDetails`, `setBio`, `setLocation`, `setOccupation`, `setHowDidYouFindUs`, `setGender`, `setDateOfBirth`, `setStatus`, `updateStatus`, `deleteStatus`, `uploadMusic`, `deleteMusic`, `setAvatar`, `deleteAvatar`, `updatePreferences`, `setStyle`, `setTimezone`, `updatePrivacy`
 - [Board and posting functions](#board-and-posting-functions): `getForums`, `resolveForum`, `getNewThreads`, `getLatestThreads`, `createThread`, `postThread`, `replyToThread`, `reply`, `editPost`, `sendReaction`, `react`
 - [Direct message functions](#direct-message-functions): `resolveMember`, `sendMessage`, `sendDM`, `startConversation`, `editMessage`, `editDM`
 - [Raw request functions](#raw-request-functions): `get`, `request`
@@ -550,6 +550,61 @@ const phc = require('./index');
       console.log('Music uploaded!', result.trackUrl);
     } else {
       console.error('Failed to upload music:', result.error || result.flash);
+    }
+  } catch (err) {
+    console.error('Unexpected error:', err.message);
+  } finally {
+    await phc.disconnect();
+  }
+})();
+```
+
+### `deleteStatus(options?)`
+
+Deletes a status from your profile. With no arguments it removes your newest
+status; pass a profile-post id (or `{ profilePostId }`) to remove a specific
+one. Options: `reason` (shown in the moderation note) and `hard` (permanently
+delete instead of soft-delete). Returns `{ ok, flash, error, url, redirect,
+profilePostId, deleted }`.
+
+```js
+const phc = require('./index');
+
+(async () => {
+  try {
+    const result = await phc.deleteStatus();
+
+    if (result.ok) {
+      console.log('Status deleted:', result.profilePostId);
+    } else {
+      console.error('Failed to delete status:', result.error || result.flash);
+    }
+  } catch (err) {
+    console.error('Unexpected error:', err.message);
+  } finally {
+    await phc.disconnect();
+  }
+})();
+```
+
+### `deleteMusic(options?)`
+
+Deletes a track from your profile music player. With no arguments it removes
+the newest track; pass a track id (or `{ trackId }`) to remove a specific one.
+Options: `reason` and `hard`. Returns
+`{ ok, flash, error, url, redirect, trackId, trackUrl, deleted }`.
+
+```js
+const phc = require('./index');
+
+(async () => {
+  try {
+    const result = await phc.deleteMusic();
+
+    if (result.ok) {
+      console.log('Track deleted:', result.trackId);
+    } else {
+      console.error('Failed to delete track:', result.error || result.flash);
     }
   } catch (err) {
     console.error('Unexpected error:', err.message);

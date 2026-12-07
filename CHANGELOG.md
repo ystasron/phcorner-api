@@ -3,6 +3,19 @@
 All notable changes to the unofficial PHCorner.org API are documented here.
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-07
+
+### Added
+
+- **Delete status:** `deleteStatus(options?)` removes your newest profile
+  status, or a specific one by `profilePostId`. Supports `reason` and `hard`.
+  Returns `profilePostId` and `deleted`.
+- **Delete profile music:** `deleteMusic(options?)` removes your newest profile
+  track, or a specific one by `trackId`. Supports `reason` and `hard`. Returns
+  `trackId` and `deleted`.
+- **CLI:** `npm run profile -- status --delete [id]` and
+  `npm run profile -- music --delete [id]`.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added
