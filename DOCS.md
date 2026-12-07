@@ -15,7 +15,7 @@ See the [README](./README.md) for install, configuration, and CLI usage.
 - [Client functions](#client-functions): `login`, `createClient`, `client`, `PhCornerClient`
 - [Session functions](#session-functions): `isLoggedIn`, `logout`, `clearSession`, `saveSession`, `getCookies`, `disconnect`, `close`, `quit`
 - [Account functions](#account-functions): `getProfile`, `updateAccountDetails`, `setBio`, `setLocation`, `setOccupation`, `setHowDidYouFindUs`, `setGender`, `setDateOfBirth`, `setStatus`, `updateStatus`, `deleteStatus`, `uploadMusic`, `deleteMusic`, `setAvatar`, `deleteAvatar`, `updatePreferences`, `setStyle`, `setTimezone`, `updatePrivacy`
-- [Board and posting functions](#board-and-posting-functions): `getForums`, `resolveForum`, `getNewThreads`, `getLatestThreads`, `createThread`, `postThread`, `replyToThread`, `reply`, `editPost`, `sendReaction`, `react`
+- [Board and posting functions](#board-and-posting-functions): `getForums`, `resolveForum`, `getNewThreads`, `getLatestThreads`, `createThread`, `postThread`, `replyToThread`, `reply`, `editPost`, `sendReaction`, `react`, `sendShout`, `shout`
 - [Direct message functions](#direct-message-functions): `resolveMember`, `sendMessage`, `sendDM`, `startConversation`, `editMessage`, `editDM`
 - [Raw request functions](#raw-request-functions): `get`, `request`
 
@@ -1058,6 +1058,35 @@ const phc = require('./index');
 ### `react(post, reaction?)`
 
 Alias of `sendReaction()`. `await phc.react(32194106, 'like');`
+
+### `sendShout(message, options?)`
+
+Posts a message to the shoutbox on the PHCorner home page. Options:
+`file`/`messageFile` (read the message from a text file) and `lastId` (the
+shout id the client has seen; defaults to the newest one on the page).
+Messages are plain text/BB code and limited by the site (currently 280
+characters). Returns `{ ok, flash, error, url, redirect, shoutId, time? }`.
+`shout()` is an alias.
+
+```js
+const phc = require('./index');
+
+(async () => {
+  try {
+    const result = await phc.sendShout('Good morning, PHCorner!');
+
+    if (result.ok) {
+      console.log('Shout posted!', result.shoutId);
+    } else {
+      console.error('Failed to shout:', result.error);
+    }
+  } catch (err) {
+    console.error('Unexpected error:', err.message);
+  } finally {
+    await phc.disconnect();
+  }
+})();
+```
 
 ---
 

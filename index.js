@@ -68,6 +68,8 @@ const METHODS = [
   'editPost',
   'sendReaction',
   'react',
+  'sendShout',
+  'shout',
   'resolveMember',
   'sendMessage',
   'sendDM',

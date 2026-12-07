@@ -3,6 +3,15 @@
 All notable changes to the unofficial PHCorner.org API are documented here.
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-07
+
+### Added
+
+- **Shoutbox:** `sendShout(message, options?)` posts a message to the shoutbox
+  on the PHCorner home page. Supports `file`/`messageFile` and `lastId`.
+  Returns `shoutId` and `time` when the site reports them. `shout` is an alias.
+- **CLI:** `npm run post -- shout "<message>" [--file <message.txt>]`.
+
 ## [1.3.0] - 2026-12-07
 
 ### Added

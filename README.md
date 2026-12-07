@@ -196,6 +196,7 @@ Main groups:
 - Forums and threads: getForums, resolveForum, getNewThreads / getLatestThreads,
   createThread / postThread, replyToThread / reply
 - Posts and reactions: editPost, sendReaction / react
+- Shoutbox: sendShout / shout
 - Direct messages: resolveMember, sendMessage / sendDM / startConversation,
   editMessage / editDM
 - Raw requests: get, request

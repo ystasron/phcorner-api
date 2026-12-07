@@ -11,6 +11,7 @@ Usage:
   node src/post.js boards [--json]
   node src/post.js new-threads [forum] [--limit <n>] [--page <n>] [--include-sticky] [--json]
   node src/post.js react <post> [reaction]
+  node src/post.js shout "<message>" [--file <message.txt>] [--dry-run]
   node src/post.js reply <thread> [--file <message.txt>] "<message>" [--quote <postId>] [--html] [--watch|--no-watch]
   node src/post.js thread <forum> "<title>" [--file <message.txt>] "<message>" [--prefix <id>] [--tags "a, b"] [--type discussion|question] [--html]
   node src/post.js dm <recipient> "<title>" [--file <message.txt>] "<message>" [--html] [--open-invite] [--lock]
@@ -240,6 +241,25 @@ async function main() {
         } else {
           console.log(
             `OK react: ${result.removed ? 'removed' : 'added'} reaction ${result.reactionId} on post ${result.postId}`
+          );
+        }
+        break;
+      }
+      case 'shout': {
+        const file = fileFlag(flags);
+        const message = file ? readMessageFile(file) : rest.join(' ');
+        if (!message.trim()) throw new Error('Usage: shout "<message>" [--file <message.txt>]');
+        if (flags.dryRun) {
+          console.log(`shout: ${file ? `[file ${file}] ` : ''}${message}`);
+          break;
+        }
+        const result = await client.sendShout(message);
+        if (!result.ok) {
+          failures += 1;
+          console.error(`FAILED shout: ${result.error}`);
+        } else {
+          console.log(
+            `OK shout: ${result.flash}${result.shoutId ? ` | shout ${result.shoutId}` : ''}`
           );
         }
         break;

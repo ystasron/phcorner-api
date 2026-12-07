@@ -631,6 +631,102 @@ class PhCornerClient {
     };
   }
 
+  async sendShout(message = '', options = {}) {
+    ({ message, options } = this._prepareMessage(message, options));
+    await this._ensureAuth();
+
+    const text = String(message || '').trim();
+    if (!text) throw new Error('Shout is empty.');
+
+    const page = await this.http.get('/');
+    const $ = load(page.body);
+    const csrf = getCsrf(page.body) || $('html').attr('data-csrf') || '';
+    if (!csrf) throw new Error('Could not find the CSRF token for the shoutbox.');
+
+    const box = $('.siropuShoutbox').first();
+    if (!box.length) {
+      throw new Error(
+        'Shoutbox not found on the home page. Your account may not have shoutbox access.'
+      );
+    }
+    const lastId = options.lastId ?? box.attr('data-last-id') ?? '0';
+
+    const params = new URLSearchParams();
+    params.set('shout', text);
+    params.set('last_id', String(lastId));
+    params.set('is_own_page', '0');
+    params.set('_xfToken', csrf);
+    params.set('_xfResponseType', 'json');
+    params.set('_xfWithData', '1');
+
+    const res = await this.http.postForm('/shoutbox/submit', params, {
+      referer: this._abs('/'),
+      headers: { ...AJAX_HEADERS, 'x-csrf-token': csrf },
+    });
+
+    let json = null;
+    try {
+      json = JSON.parse(res.body);
+    } catch {
+      /* not a JSON response */
+    }
+
+    if (!json || typeof json !== 'object') {
+      const error = extractError(res.body);
+      return {
+        ok: !error,
+        flash: error ? '' : extractFlash(res.body) || 'Shout posted.',
+        error,
+        errors: {},
+        url: res.url,
+        redirect: '',
+        shoutId: '',
+      };
+    }
+
+    const errors = json.errors && typeof json.errors === 'object' ? json.errors : {};
+    const messages = [
+      ...new Set(
+        Object.values(errors)
+          .map((v) => String(v || '').trim())
+          .filter(Boolean)
+      ),
+    ];
+    const notices = Array.isArray(json.message)
+      ? json.message.map((v) => String(v || '').trim()).filter(Boolean)
+      : [];
+
+    if (json.status === 'error' || messages.length || (notices.length && !json.html)) {
+      return {
+        ok: false,
+        flash: '',
+        error: messages.concat(notices).join('; ') || 'Shout failed.',
+        errors,
+        url: res.url,
+        redirect: '',
+        shoutId: '',
+      };
+    }
+
+    return {
+      ok: true,
+      flash:
+        (typeof json.message === 'string' && json.message) ||
+        (notices[0] ?? '') ||
+        'Shout posted.',
+      error: '',
+      errors: {},
+      url: res.url,
+      redirect: '',
+      shoutId: json.lastId ? String(json.lastId) : '',
+      ...(json.time !== undefined ? { time: json.time } : {}),
+    };
+  }
+
+  shout(message, options) {
+    return this.sendShout(message, options);
+  }
+
   _abs(pathOrUrl) {
     if (!pathOrUrl) return '';
     return /^https?:\/\//i.test(pathOrUrl)
