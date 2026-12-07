@@ -9,6 +9,28 @@ function parseJsonArg(arg) {
   }
 }
 
+function parseFlags(args) {
+  const flags = {};
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg.startsWith('--')) continue;
+    const eq = arg.indexOf('=');
+    if (eq > 0) {
+      flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      continue;
+    }
+    const key = arg.slice(2);
+    const next = args[i + 1];
+    if (next !== undefined && !next.startsWith('--')) {
+      flags[key] = next;
+      i += 1;
+    } else {
+      flags[key] = true;
+    }
+  }
+  return flags;
+}
+
 function usage() {
   console.log(`PHCorner profile automation (HTTP only)
 
@@ -20,6 +42,8 @@ Usage:
   node src/profile.js findus "<text>"
   node src/profile.js gender <male|female|none>
   node src/profile.js dob <YYYY-MM-DD>        (permanent; needs --yes-i-understand)
+  node src/profile.js status "<text>"
+  node src/profile.js music <audioPath> [--title "Name"] [--artist "Name"] [--album "Name"] [--cover <imagePath>]
   node src/profile.js avatar <imagePath>
   node src/profile.js avatar --delete
   node src/profile.js details --bio "<text>" --location "<text>" --occupation "<text>" --gender male --findus "<text>"
@@ -72,6 +96,19 @@ async function main() {
           );
         result = await client.setDateOfBirth(rest.find((a) => a !== '--yes-i-understand'));
         break;
+      case 'status':
+        result = await client.setStatus(rest.join(' '));
+        break;
+      case 'music': {
+        const flags = parseFlags(rest.slice(1));
+        result = await client.uploadMusic(rest[0], {
+          title: flags.title,
+          artist: flags.artist,
+          album: flags.album,
+          cover: flags.cover,
+        });
+        break;
+      }
       case 'avatar':
         result =
           rest[0] === '--delete' ? await client.deleteAvatar() : await client.setAvatar(rest[0]);
@@ -110,6 +147,8 @@ async function main() {
       if (!result.ok) {
         console.error(`Failed: ${result.error}`);
         process.exitCode = 1;
+      } else if (result.trackUrl) {
+        console.log(`Music uploaded: ${result.title || result.trackId} -> ${result.trackUrl}`);
       } else {
         console.log(`Saved${result.flash ? `: ${result.flash}` : '.'} (${result.url})`);
       }

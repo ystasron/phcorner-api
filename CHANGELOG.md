@@ -3,6 +3,19 @@
 All notable changes to the unofficial PHCorner.org API are documented here.
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-07
+
+### Added
+
+- **Status updates:** `setStatus(message, options?)` posts a status on your own
+  profile (the member page). Supports raw HTML or a text file and returns
+  `profilePostId` when the site reports it. `updateStatus` is an alias.
+- **Profile music:** `uploadMusic(file, options?)` uploads an MP3 to the profile
+  music player and sets the track `title` (name), `artist`, `album`, and `cover`
+  (poster image). Returns the new `trackId` and `trackUrl`.
+- **CLI:** `npm run profile -- status "<text>"` and
+  `npm run profile -- music <file> --title "<name>" --cover <image>`.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added

@@ -14,7 +14,7 @@ See the [README](./README.md) for install, configuration, and CLI usage.
 
 - [Client functions](#client-functions): `login`, `createClient`, `client`, `PhCornerClient`
 - [Session functions](#session-functions): `isLoggedIn`, `logout`, `clearSession`, `saveSession`, `getCookies`, `disconnect`, `close`, `quit`
-- [Account functions](#account-functions): `getProfile`, `updateAccountDetails`, `setBio`, `setLocation`, `setOccupation`, `setHowDidYouFindUs`, `setGender`, `setDateOfBirth`, `setAvatar`, `deleteAvatar`, `updatePreferences`, `setStyle`, `setTimezone`, `updatePrivacy`
+- [Account functions](#account-functions): `getProfile`, `updateAccountDetails`, `setBio`, `setLocation`, `setOccupation`, `setHowDidYouFindUs`, `setGender`, `setDateOfBirth`, `setStatus`, `updateStatus`, `uploadMusic`, `setAvatar`, `deleteAvatar`, `updatePreferences`, `setStyle`, `setTimezone`, `updatePrivacy`
 - [Board and posting functions](#board-and-posting-functions): `getForums`, `resolveForum`, `getNewThreads`, `getLatestThreads`, `createThread`, `postThread`, `replyToThread`, `reply`, `editPost`, `sendReaction`, `react`
 - [Direct message functions](#direct-message-functions): `resolveMember`, `sendMessage`, `sendDM`, `startConversation`, `editMessage`, `editDM`
 - [Raw request functions](#raw-request-functions): `get`, `request`
@@ -485,6 +485,71 @@ const phc = require('./index');
       console.log('Date of birth updated successfully!');
     } else {
       console.error('Failed to update date of birth:', result.error || result.flash);
+    }
+  } catch (err) {
+    console.error('Unexpected error:', err.message);
+  } finally {
+    await phc.disconnect();
+  }
+})();
+```
+
+### `setStatus(message, options?)`
+
+Posts a status update on your own profile (a profile post on your member page).
+Options: `html` (treat the message as raw HTML), `file`/`messageFile` (read the
+message from a text file). Returns `{ ok, flash, error, url, redirect, userId,
+profilePostId? }`. `updateStatus()` is an alias.
+
+```js
+const phc = require('./index');
+
+(async () => {
+  try {
+    const result = await phc.setStatus('Listening to Bow Bow Bow 🎵');
+
+    if (result.ok) {
+      console.log('Status posted!', result.profilePostId || result.redirect);
+    } else {
+      console.error('Failed to update status:', result.error || result.flash);
+    }
+  } catch (err) {
+    console.error('Unexpected error:', err.message);
+  } finally {
+    await phc.disconnect();
+  }
+})();
+```
+
+### `uploadMusic(file, options?)`
+
+Uploads an MP3 to your profile music player and then saves the track details.
+Options:
+
+- `title` (alias `name`) — track name shown in the player
+- `artist` — artist name
+- `album` — album name
+- `cover` (alias `poster`) — cover/poster image (`png`, `jpg`, `gif`, or `webp`)
+
+Metadata is only changed for the options you pass; anything omitted keeps the
+ID3 data the site extracts from the file. Returns `{ ok, flash, error, url,
+redirect, trackId, trackUrl, profileUrl, title, artist, album }`.
+
+```js
+const phc = require('./index');
+
+(async () => {
+  try {
+    const result = await phc.uploadMusic('./song.mp3', {
+      title: 'Bow Bow Bow',
+      artist: 'Artist name',
+      cover: './poster.webp',
+    });
+
+    if (result.ok) {
+      console.log('Music uploaded!', result.trackUrl);
+    } else {
+      console.error('Failed to upload music:', result.error || result.flash);
     }
   } catch (err) {
     console.error('Unexpected error:', err.message);

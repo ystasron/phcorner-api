@@ -68,8 +68,21 @@ const MIME = {
   '.bmp': 'image/bmp',
 };
 
+const AUDIO_MIME = {
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.flac': 'audio/flac',
+};
+
 function mimeType(file) {
   return MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+}
+
+function audioMimeType(file) {
+  return AUDIO_MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
 }
 
 function normalizeCredentials(input = {}) {
@@ -96,6 +109,7 @@ class PhCornerClient {
     });
     this._sessionLoaded = false;
     this._authenticated = false;
+    this._userId = '';
   }
 
   async _loadSession() {
@@ -140,6 +154,7 @@ class PhCornerClient {
     if (options.force) {
       this.jar.clear();
       this._authenticated = false;
+      this._userId = '';
     }
 
     if (!options.force && this.jar.has('xf_user')) {
@@ -353,6 +368,191 @@ class PhCornerClient {
   }
   setDateOfBirth(dob) {
     return this.updateAccountDetails({ dob });
+  }
+
+  async _currentUserId() {
+    if (this._userId) return this._userId;
+    const page = await this.http.get('/account/');
+    const $ = load(page.body);
+
+    let id = '';
+    $('a[href]').each((_, el) => {
+      if (id) return;
+      const href = $(el).attr('href') || '';
+      const match = /^\/members\/(\d+)\/?$/.exec(href);
+      if (match && /your profile/i.test($(el).text())) id = match[1];
+    });
+    if (!id) {
+      const href = $('a[href*="/members/"][data-user-id]').first().attr('href') || '';
+      const match = /\/members\/(\d+)/.exec(href);
+      if (match) id = match[1];
+    }
+    if (!id) {
+      throw new Error('Could not find your member id on the account page. Are you logged in?');
+    }
+
+    this._userId = id;
+    return id;
+  }
+
+  async setStatus(message = '', options = {}) {
+    ({ message, options } = this._prepareMessage(message, options));
+    await this._ensureAuth();
+
+    const statusHtml = options.html ? String(message || '') : textToHtml(message);
+    if (!statusHtml.trim()) throw new Error('Status is empty.');
+
+    const userId = await this._currentUserId();
+    const pagePath = `/members/${userId}/`;
+    const action = `/members/${userId}/post`;
+    const page = await this.http.get(pagePath);
+    const form = parseForm(page.body, action);
+    if (!form) {
+      throw new Error(
+        'Status form not found. You may not have permission to post a status on this profile.'
+      );
+    }
+
+    setField(form, 'message_html', statusHtml);
+    this._ajaxForm(form);
+    const res = await this.http.postForm(action, form.params, {
+      referer: this._abs(pagePath),
+      headers: AJAX_HEADERS,
+    });
+
+    const result = this._postResult(res, { userId });
+    const match = /\/profile-posts\/(\d+)/i.exec(result.redirect || '');
+    return { ...result, ...(match ? { profilePostId: match[1] } : {}) };
+  }
+
+  updateStatus(message, options) {
+    return this.setStatus(message, options);
+  }
+
+  async _latestMusicId() {
+    const page = await this.http.get('/account/profile-music');
+    const $ = load(page.body);
+    let latest = 0;
+    $('a[href*="/user-profile-music/"]').each((_, el) => {
+      const match = /\/user-profile-music\/(\d+)\//.exec($(el).attr('href') || '');
+      if (match) latest = Math.max(latest, Number(match[1]));
+    });
+    return latest ? String(latest) : '';
+  }
+
+  async uploadMusic(file, options = {}) {
+    if (file && typeof file === 'object' && !Buffer.isBuffer(file)) {
+      options = { ...file, ...options };
+      file = options.file || options.path;
+    }
+    await this._ensureAuth();
+
+    if (!file) throw new Error('Music file is required.');
+    const abs = path.resolve(file);
+    if (!fs.existsSync(abs)) throw new Error(`File not found: ${abs}`);
+
+    const cover = options.cover || options.poster || options.coverArt;
+    const coverAbs = cover ? path.resolve(cover) : '';
+    if (coverAbs && !fs.existsSync(coverAbs)) throw new Error(`File not found: ${coverAbs}`);
+
+    const pagePath = '/account/profile-music/upload';
+    const page = await this.http.get(pagePath);
+    if (page.status === 403) {
+      throw new Error('You do not have permission to upload profile music (HTTP 403).');
+    }
+    const form = parseForm(page.body, pagePath);
+    if (!form) {
+      throw new Error(
+        'Profile music upload form not found. Your account may not have permission, or the add-on is disabled.'
+      );
+    }
+
+    const uploadUrl = form.form.attr('data-manage-url');
+    if (!uploadUrl) throw new Error('Profile music attachment upload URL not found.');
+
+    const token = form.params.get('_xfToken') || getCsrf(page.body);
+    const audio = new FormData();
+    audio.append('_xfToken', token);
+    audio.append('_xfResponseType', 'json');
+    audio.append('_xfWithData', '1');
+    audio.append('upload', new Blob([fs.readFileSync(abs)], { type: audioMimeType(abs) }), path.basename(abs));
+
+    const uploaded = await this.http.postMultipart(uploadUrl, audio, {
+      referer: this._abs(pagePath),
+      headers: AJAX_HEADERS,
+    });
+
+    let uploadJson = null;
+    try {
+      uploadJson = JSON.parse(uploaded.body);
+    } catch {
+      /* not a JSON response */
+    }
+    if (!uploadJson || uploadJson.status === 'error' || !uploadJson.attachment) {
+      const errors = uploadJson && uploadJson.errors;
+      const message = errors && typeof errors === 'object' ? Object.values(errors).join('; ') : '';
+      throw new Error(
+        `Music upload failed${message ? `: ${message}` : ` (HTTP ${uploaded.status})`}.`
+      );
+    }
+
+    this._ajaxForm(form);
+    const created = await this.http.postForm(pagePath, form.params, {
+      referer: this._abs(pagePath),
+      headers: AJAX_HEADERS,
+    });
+    const result = this._postResult(created);
+    if (!result.ok) return result;
+
+    let trackId = '';
+    const redirectMatch = /\/user-profile-music\/(\d+)/i.exec(result.redirect || '');
+    if (redirectMatch) trackId = redirectMatch[1];
+    if (!trackId) trackId = await this._latestMusicId();
+    if (!trackId) throw new Error('Music was uploaded, but the new track could not be found.');
+
+    const title = options.title ?? options.name ?? '';
+    const artist = options.artist ?? '';
+    const album = options.album ?? '';
+
+    if (title || artist || album || coverAbs) {
+      const editPath = `/user-profile-music/${trackId}/edit`;
+      const editPage = await this.http.get(editPath);
+      const editForm = parseForm(editPage.body, editPath);
+      if (!editForm) throw new Error('Music edit form not found after upload.');
+
+      if (title) setField(editForm, 'title', title);
+      if (artist) setField(editForm, 'artist', artist);
+      if (album) setField(editForm, 'album', album);
+
+      const details = new FormData();
+      for (const [key, value] of editForm.params) details.append(key, value);
+      details.append('_xfResponseType', 'json');
+      details.append('_xfWithData', '1');
+      if (coverAbs) {
+        details.append(
+          'cover_art',
+          new Blob([fs.readFileSync(coverAbs)], { type: mimeType(coverAbs) }),
+          path.basename(coverAbs)
+        );
+      }
+
+      const edited = await this.http.postMultipart(editPath, details, {
+        referer: this._abs(editPath),
+        headers: AJAX_HEADERS,
+      });
+      const editResult = this._postResult(edited, { trackId });
+      if (!editResult.ok) return { ...result, ...editResult, ok: false, trackId };
+    }
+
+    return {
+      ...result,
+      trackId,
+      trackUrl: this._abs(`/user-profile-music/${trackId}/`),
+      profileUrl: this._abs(`/members/${await this._currentUserId()}/`),
+      title: title || '',
+      artist: artist || '',
+      album: album || '',
+    };
   }
 
   _abs(pathOrUrl) {

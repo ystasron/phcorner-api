@@ -10,7 +10,8 @@ or drive it from small CLI wrappers.
   the requests through
 - Login with .env credentials and a persistent cookie session (session.json)
 - Profile editing: avatar, bio, location, occupation, gender, preferences,
-  privacy, and more
+  privacy, status updates, and profile music (track name, artist, album, cover
+  art)
 - Posting automation: reply to threads, start threads, react to posts, edit
   posts and DMs, send direct messages, and run bulk queues with a delay
 
@@ -133,6 +134,8 @@ Account and profile:
     npm run login -- --force            # clear cookies, log in fresh
     npm run profile -- show
     npm run profile -- bio "Hello PHCorner"
+    npm run profile -- status "Hello PHCorner"
+    npm run profile -- music ./song.mp3 --title "Song name" --artist "Artist" --cover ./poster.jpg
     npm run profile -- avatar ./photo.jpg
     npm run profile -- details --bio "Hi" --location "Manila" --gender male
     npm run profile -- style dark
@@ -183,8 +186,8 @@ Main groups:
 - Session: login, isLoggedIn, logout / clearSession, saveSession, getCookies,
   disconnect
 - Profile: getProfile, updateAccountDetails, setBio, setLocation,
-  setOccupation, setHowDidYouFindUs, setGender, setDateOfBirth, setAvatar,
-  deleteAvatar
+  setOccupation, setHowDidYouFindUs, setGender, setDateOfBirth,
+  setStatus / updateStatus, uploadMusic, setAvatar, deleteAvatar
 - Preferences and privacy: updatePreferences, setStyle, setTimezone,
   updatePrivacy
 - Forums and threads: getForums, resolveForum, getNewThreads / getLatestThreads,
