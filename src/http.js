@@ -1,4 +1,5 @@
 const { Impit } = require('impit');
+const { isAnubisChallenge, solveChallenge } = require('./anubis');
 
 const sleepDefault = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -175,21 +176,7 @@ class HttpClient {
     return /^https?:\/\//i.test(pathOrUrl) ? pathOrUrl : this.baseUrl + pathOrUrl;
   }
 
-  async request(method, pathOrUrl, options = {}) {
-    const { headers: extraHeaders = {}, body, referer, origin, timeout } = options;
-
-    const url = this.resolve(pathOrUrl);
-    const headers = { ...extraHeaders };
-    if (referer) headers.referer = referer;
-    if (origin) headers.origin = origin;
-
-    const hasContentType = Object.keys(headers).some((key) => key.toLowerCase() === 'content-type');
-    if (body !== undefined && typeof body === 'string' && !hasContentType) {
-      headers['content-type'] = 'application/x-www-form-urlencoded';
-    }
-
-    if (this.requestDelay) await sleepDefault(this.requestDelay);
-
+  async _fetch(url, method, headers, body, timeout) {
     const response = await this.impit.fetch(url, {
       method: method.toUpperCase(),
       headers,
@@ -205,6 +192,32 @@ class HttpClient {
       headers: response.headers,
       body: text,
     };
+  }
+
+  async request(method, pathOrUrl, options = {}) {
+    const { headers: extraHeaders = {}, body, referer, origin, timeout } = options;
+
+    const url = this.resolve(pathOrUrl);
+    const headers = { ...extraHeaders };
+    if (referer) headers.referer = referer;
+    if (origin) headers.origin = origin;
+
+    const hasContentType = Object.keys(headers).some((key) => key.toLowerCase() === 'content-type');
+    if (body !== undefined && typeof body === 'string' && !hasContentType) {
+      headers['content-type'] = 'application/x-www-form-urlencoded';
+    }
+
+    if (this.requestDelay) await sleepDefault(this.requestDelay);
+
+    for (let attempt = 0; ; attempt += 1) {
+      const result = await this._fetch(url, method, headers, body, timeout);
+      if (attempt >= 2 || !isAnubisChallenge(result.body)) return result;
+
+      const solved = await solveChallenge(result.body, url, (challengeUrl) =>
+        this._fetch(this.resolve(challengeUrl), 'GET', {}, undefined, timeout)
+      );
+      if (!solved) return result;
+    }
   }
 
   get(pathOrUrl, options = {}) {

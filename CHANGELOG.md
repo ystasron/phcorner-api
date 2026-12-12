@@ -3,6 +3,15 @@
 All notable changes to the unofficial PHCorner.org API are documented here.
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [1.4.1] - 2026-12-12
+
+### Fixed
+
+- **Bot check:** Requests now detect the site's Anubis proof-of-work challenge
+  (HTTP 429/503 "Making sure you're not a bot!"), solve the SHA-256 challenge,
+  and retry automatically. This fixes the misleading "Login form not found"
+  error during login and other operations.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added
