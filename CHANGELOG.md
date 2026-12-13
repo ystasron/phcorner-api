@@ -69,11 +69,6 @@ The project follows [Semantic Versioning](https://semver.org/).
   numbers, and pinned threads are excluded from newest-thread results unless
   requested.
 
-### Changed
-
-- `README.md` and `DOCS.md` document the new thread-listing and reaction
-  functions, options, return shapes, and CLI commands.
-
 ## [1.0.0] - 2026-12-02
 
 ### Added
