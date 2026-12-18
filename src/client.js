@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
@@ -645,9 +646,127 @@ class PhCornerClient {
 
     const box = $('.siropuShoutbox').first();
     if (!box.length) {
-      throw new Error(
-        'Shoutbox not found on the home page. Your account may not have shoutbox access.'
-      );
+      const app = $('.ussAccShout[data-uss-shout]').first();
+      if (!app.length) {
+        throw new Error(
+          'Shoutbox not found on the home page. Your account may not have shoutbox access.'
+        );
+      }
+
+      let cfg = {};
+      try {
+        cfg = JSON.parse(app.attr('data-uss-shout') || '{}');
+      } catch {
+        cfg = {};
+      }
+      if (cfg.banned) throw new Error('Your account is banned from the shoutbox.');
+
+      const postPath =
+        cfg.postUrl || $('form.js-ussShoutForm').first().attr('action') || '/shouts/post';
+      const payload = {
+        message: text,
+        nonce: crypto.randomBytes(16).toString('base64url'),
+        _xfResponseType: 'json',
+        _xfWithData: 1,
+        _xfRequestUri: '/',
+        _xfToken: csrf,
+      };
+      const res = await this.http.request('POST', postPath, {
+        body: JSON.stringify(payload),
+        referer: this._abs('/'),
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'x-requested-with': 'XMLHttpRequest',
+        },
+      });
+
+      let json = null;
+      try {
+        json = JSON.parse(res.body);
+      } catch {
+        json = null;
+      }
+
+      if (!json || typeof json !== 'object') {
+        const error = extractError(res.body);
+        return {
+          ok: !error,
+          flash: error ? '' : extractFlash(res.body) || 'Shout posted.',
+          error,
+          errors: {},
+          url: res.url,
+          redirect: '',
+          shoutId: '',
+        };
+      }
+
+      const rawErrors =
+        json.errors && typeof json.errors === 'object' && !Array.isArray(json.errors)
+          ? json.errors
+          : {};
+      const errorList = Array.isArray(json.errors)
+        ? json.errors
+        : json.errors && !Array.isArray(json.errors)
+          ? []
+          : [];
+      const messages = [
+        ...new Set(
+          [...errorList, ...Object.values(rawErrors)]
+            .map((v) => String(v || '').trim())
+            .filter(Boolean)
+        ),
+      ];
+      const notices = Array.isArray(json.message)
+        ? json.message.map((v) => String(v || '').trim()).filter(Boolean)
+        : typeof json.message === 'string' && json.message.trim()
+          ? [json.message.trim()]
+          : [];
+
+      if (json.status !== 'ok' || messages.length) {
+        let error = messages.concat(notices).join('; ');
+        if (!error && json.banned) error = 'Your account is banned from the shoutbox.';
+        if (!error && res.status === 429) {
+          error = 'Shoutbox is rate limiting requests. Try again later.';
+        }
+        if (!error) error = 'Shout failed.';
+        return {
+          ok: false,
+          flash: '',
+          error,
+          errors: rawErrors,
+          url: res.url,
+          redirect: '',
+          shoutId: '',
+        };
+      }
+
+      const win =
+        json.ussShout && Array.isArray(json.ussShout.win) && json.ussShout.win.length
+          ? json.ussShout.win
+          : [];
+      const winIds = win
+        .map((entry) => Number(Array.isArray(entry) ? entry[0] : entry))
+        .filter((id) => Number.isFinite(id) && id > 0);
+      let shoutId = '';
+      if (typeof json.posted === 'number' || typeof json.posted === 'string') {
+        shoutId = String(json.posted);
+      }
+      if (!shoutId && winIds.length) shoutId = String(Math.max(...winIds));
+
+      return {
+        ok: true,
+        flash:
+          (typeof json.message === 'string' && json.message) ||
+          notices[0] ||
+          'Shout posted.',
+        error: '',
+        errors: {},
+        url: res.url,
+        redirect: '',
+        shoutId,
+        ...(json.time !== undefined ? { time: json.time } : {}),
+      };
     }
     const lastId = options.lastId ?? box.attr('data-last-id') ?? '0';
 

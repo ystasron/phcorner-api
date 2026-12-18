@@ -3,6 +3,20 @@
 All notable changes to the unofficial PHCorner.org API are documented here.
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [1.4.2] - 2026-12-18
+
+### Fixed
+
+- **Shoutbox:** `sendShout(message, options?)` now supports the USS Accelerator
+  shoutbox on the home page. It reads the widget config, posts JSON to
+  `/shouts/post` with a nonce and CSRF token, and falls back to the legacy
+  siropu shoutbox when present.
+
+### Documentation
+
+- **Thread titles:** Documented that `createThread()` / `postThread()` titles
+  must be more than 3 words (at least 4 words); PHCorner rejects shorter titles.
+
 ## [1.4.1] - 2026-12-12
 
 ### Fixed

@@ -854,7 +854,7 @@ const threads = await phc.getLatestThreads({ forum: 509, limit: 10 });
 
 ### `createThread(forum, title, message, options?)`
 
-Starts a new thread. `forum` is a board id, URL, or name. Options:
+Starts a new thread. `forum` is a board id, URL, or name. The `title` must be more than 3 words (at least 4 words); PHCorner rejects shorter titles. Options:
 
 - `prefixId` — thread prefix id (forum default when omitted)
 - `tags` — array or comma-separated string
@@ -898,7 +898,7 @@ const result = await phc.createThread(509, 'My new thread title', '', { file: '.
 
 ### `postThread(forum, title, message, options?)`
 
-Alias of `createThread()`.
+Alias of `createThread()`. The same title requirement applies: more than 3 words (at least 4 words).
 
 ```js
 const phc = require('./index');

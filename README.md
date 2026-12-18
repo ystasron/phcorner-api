@@ -152,8 +152,8 @@ Posting:
     npm run post -- boards                              # list boards and ids
     npm run post -- new-threads Chitchat --limit 5      # newest threads in a board
     npm run post -- react https://phcorner.org/posts/32194106/ love
-    npm run post -- thread Chitchat "My thread title" "Body of the post"
-    npm run post -- thread 509 "My title" --file ./body.txt --tags "news, tech"
+    npm run post -- thread Chitchat "My new thread title" "Body of the post"
+    npm run post -- thread 509 "My new thread title" --file ./body.txt --tags "news, tech"
     npm run post -- reply <thread> "Hello PHCorner" --quote 32194106
     npm run post -- dm getFUKed "Subject" "Hello there"
     npm run post -- edit https://phcorner.org/posts/32194106/ "Updated text"
@@ -163,6 +163,7 @@ Notes:
 
 - <thread> accepts a numeric id or a full PHCorner URL.
 - Messages are plain text by default. Add --html to send raw HTML.
+- Thread titles must be more than 3 words (at least 4 words).
 - Use --file <path> to read the body from a UTF-8 text file.
 - Use --dry-run with bulk to print what would be posted without sending.
 - Editing is only allowed for a few minutes after posting. After that, the
@@ -174,7 +175,7 @@ Bulk file format (posts.json):
     [
       { "type": "reply", "thread": "https://phcorner.org/threads/slug.123/", "message": "First" },
       { "type": "reply", "thread": "123", "quote": "32194106", "message": "Quoted reply" },
-      { "type": "thread", "forum": "Chitchat", "title": "My title", "message": "Body", "tags": ["news"] }
+      { "type": "thread", "forum": "Chitchat", "title": "My new thread title", "message": "Body", "tags": ["news"] }
     ]
 
 ## API reference
